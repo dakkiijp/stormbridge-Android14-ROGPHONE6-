@@ -67,3 +67,7 @@ try {
     $env:STORMBRIDGE_TEST_SCENARIO = $oldScenario
     $env:STORMBRIDGE_TEST_LOG = $oldLog
 }
+
+# The last negative scenario intentionally returns 1. Do not leak that native
+# process exit code into a successful test run (including GitHub's shell wrapper).
+exit 0
