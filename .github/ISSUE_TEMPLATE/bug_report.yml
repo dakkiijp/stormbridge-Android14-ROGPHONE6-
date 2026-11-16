@@ -1,0 +1,31 @@
+name: Controller compatibility report
+description: Report a reproducible setup or controller problem.
+title: "[Compatibility] "
+body:
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Hardware and software
+      description: Phone model, Android version, receiver VID/PID, controller model/mode, Shizuku version, and StormBridge version.
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Startup method and reproduction steps
+      description: Explain how Shizuku was started and what happens when the game opens.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+      description: Include whether the packet count and stick/button values change in StormBridge and whether Android lists the virtual gamepad.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Redact phone serials, private addresses, credentials, and unrelated data. Do not attach game APKs or saves.
+      render: text

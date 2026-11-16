@@ -1,0 +1,25 @@
+*.iml
+.gradle
+.kotlin/
+/local.properties
+/.idea/
+.DS_Store
+/build
+/app/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+
+# Local launch alias, SDK tools, signing material, and diagnostics.
+/StormBridge-Baslat.cmd
+/platform-tools/
+*.jks
+*.keystore
+keystore.properties
+*.hprof
+*.apk
+*.log
+.env
+.env.*
+!.env.example
