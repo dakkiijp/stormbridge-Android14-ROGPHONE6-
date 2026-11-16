@@ -31,7 +31,7 @@ class XInputReader(
 
     private class Session(
         val connection: UsbDeviceConnection,
-        val intf: UsbInterface,
+        val claimedInterfaces: List<UsbInterface>,
         val input: UsbRequest,
         val output: UsbRequest?
     ) {
@@ -45,8 +45,16 @@ class XInputReader(
             running = false
             input.cancel()
             output?.cancel()
-            connection.releaseInterface(intf)
+            releaseInterfaces(connection, claimedInterfaces)
             connection.close()
+        }
+    }
+
+    private companion object {
+        fun releaseInterfaces(conn: UsbDeviceConnection, interfaces: List<UsbInterface>) {
+            for (claimed in interfaces) {
+                conn.releaseInterface(claimed)
+            }
         }
     }
 
@@ -76,10 +84,22 @@ class XInputReader(
             return false
         }
 
+        // Claim companion interfaces too so kernel usbhid detaches any dummy input devices
+        // that would otherwise claim port 0 ahead of StormBridge Virtual Gamepad.
+        val claimedInterfaces = mutableListOf(intf)
+        for (i in 0 until device.interfaceCount) {
+            val other = device.getInterface(i)
+            if (other.id != intf.id && conn.claimInterface(other, true)) {
+                claimedInterfaces.add(other)
+                Log.i("XInputReader",
+                    "Detached kernel driver by claiming extra interface ${other.id} (class=${other.interfaceClass})")
+            }
+        }
+
         val inputRequest = UsbRequest()
         if (!inputRequest.initialize(conn, inputEndpoint)) {
             inputRequest.close()
-            conn.releaseInterface(intf)
+            releaseInterfaces(conn, claimedInterfaces)
             conn.close()
             return false
         }
@@ -92,7 +112,7 @@ class XInputReader(
                 }
             }
         }
-        val active = Session(conn, intf, inputRequest, outputRequest)
+        val active = Session(conn, claimedInterfaces, inputRequest, outputRequest)
         session = active
         Log.i("XInputReader", "Opened interface ${intf.id}, IN=${inputEndpoint.address}, type=${inputEndpoint.type}")
 

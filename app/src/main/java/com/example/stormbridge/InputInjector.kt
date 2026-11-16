@@ -9,10 +9,11 @@ import kotlin.concurrent.thread
 
 /** Sends state through a registered Android gamepad instead of anonymous injected events. */
 class InputInjector {
+    // Keep the Shizuku /dev/uhid daemon alive across transient BridgeService kills (e.g. LMK).
     private val args = Shizuku.UserServiceArgs(
         ComponentName("com.example.stormbridge", GamepadUserService::class.java.name)
     ).tag("stormbridge_virtual_gamepad").processNameSuffix("virtual_gamepad")
-        .daemon(false).version(1)
+        .daemon(true).version(1)
 
     @Volatile private var service: IGamepadService? = null
     @Volatile private var ready = false
