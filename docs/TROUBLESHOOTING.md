@@ -36,13 +36,19 @@ If the device is present and the bridge is running, check the game's controller 
 
 ## It works in StormBridge but stops after opening a game
 
-Keep the foreground notification visible. Earlier versions kept the reader inside the activity, and the background process could disappear during gameplay. The bridge now belongs to `BridgeService`; closing the monitor does not own or end the running connection.
+In v0.2.0, the Shizuku user service handles both USB and gamepad output. The foreground service displays status and controls. A missing notification alone does not tell you whether input stopped.
+
+1. Reopen StormBridge and move a stick. If the packet count and axis values change, check the game's controller selection and bindings.
+2. If Shizuku disconnected, restart it and reconnect the receiver. If the monitor reports a USB permission error, confirm that you allowed the receiver in StormBridge. Some Android builds restrict USB access for the Shizuku process even after the app has permission.
+3. If v0.1.0 worked on the same setup, include both version numbers and the exact error in a [compatibility report](https://github.com/huner-c/stormbridge/issues/new?template=bug_report.yml). Redact serial numbers and network addresses.
+
+To inspect the monitor service over an existing ADB connection, run
 
 ```sh
 adb -s YOUR_PHONE_IP:5555 shell dumpsys activity services com.example.stormbridge
 ```
 
-With a running USB connection, look for `isForeground=true`. Review the phone's battery/background restrictions if the process is still being stopped. Pressing **Stop** or **Stop bridge** intentionally ends USB forwarding.
+`isForeground=true` describes the monitor. Check the packet counter separately to confirm USB input. Press **Stop** or **Stop bridge** to end USB forwarding.
 
 ## Internet, offline use, and reboots
 

@@ -2,6 +2,7 @@ package com.example.stormbridge
 
 import android.content.ComponentName
 import android.content.ServiceConnection
+import android.os.Binder
 import android.os.IBinder
 import android.util.Log
 import rikka.shizuku.Shizuku
@@ -13,8 +14,10 @@ class InputInjector {
     private val args = Shizuku.UserServiceArgs(
         ComponentName("com.example.stormbridge", GamepadUserService::class.java.name)
     ).tag("stormbridge_virtual_gamepad").processNameSuffix("virtual_gamepad")
-        .daemon(true).version(1)
+        .daemon(true).version(3)
 
+    private val bridgeToken = Binder()
+    @Volatile private var bridgeComponentName: String? = null
     @Volatile private var service: IGamepadService? = null
     @Volatile private var ready = false
     @Volatile private var binding = false
@@ -34,6 +37,11 @@ class InputInjector {
                     if (closed || service !== remote) return@thread
                     lastReport = null
                     ready = error.isNullOrEmpty()
+                    if (ready) {
+                        bridgeComponentName?.let { component ->
+                            remote.watchBridge(bridgeToken, component)
+                        }
+                    }
                     statusListener?.invoke(ready, if (ready) {
                         "Shizuku connected; virtual gamepad ready."
                     } else {
@@ -57,10 +65,16 @@ class InputInjector {
         }
     }
 
-    fun initShizuku(onStatus: (Boolean, String) -> Unit) {
+    fun initShizuku(bridgeComponent: String, onStatus: (Boolean, String) -> Unit) {
         if (closed) return
+        bridgeComponentName = bridgeComponent
         statusListener = onStatus
-        if (ready && service?.asBinder()?.pingBinder() == true) {
+        val existing = service
+        if (ready && existing?.asBinder()?.pingBinder() == true) {
+            try {
+                existing.watchBridge(bridgeToken, bridgeComponent)
+            } catch (_: Exception) {
+            }
             onStatus(true, "Shizuku connected; virtual gamepad ready.")
             return
         }
@@ -95,12 +109,25 @@ class InputInjector {
         dispatch(GamepadState(0, 0f, 0f, 0f, 0f, 0f, 0f))
     }
 
+    fun startUsb(): String = service?.startUsb() ?: "Shizuku gamepad service is not connected."
+
+    fun stopUsb() {
+        service?.stopUsb()
+    }
+
+    fun usbSnapshot(): String? = service?.usbSnapshot()
+
     fun close() {
         closed = true
         ready = false
         statusListener = null
         try {
-            Shizuku.unbindUserService(args, connection, true)
+            service?.unwatchBridge(bridgeToken)
+        } catch (_: Exception) {
+        }
+        try {
+            // The monitor owns no gameplay state. The daemon keeps USB/HID alive.
+            Shizuku.unbindUserService(args, connection, false)
         } catch (e: Exception) {
             Log.w("InputInjector", "Cannot unbind gamepad service", e)
         }

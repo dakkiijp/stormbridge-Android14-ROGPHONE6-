@@ -13,10 +13,11 @@ import androidx.appcompat.app.AppCompatActivity
 import java.util.Locale
 import kotlin.math.roundToInt
 
-/** Monitor and controls only; BridgeService owns the live controller connection. */
+/** BridgeService supplies snapshots from the Shizuku USB/HID session. */
 class MainActivity : AppCompatActivity() {
-    private var bridge: BridgeService? = null
+    private var bridge: IBridgeController? = null
     private var bound = false
+    private var pendingUsbConnect = false
     private lateinit var tvShizukuStatus: TextView
     private lateinit var tvUsbStatus: TextView
     private lateinit var tvPacketStats: TextView
@@ -40,16 +41,35 @@ class MainActivity : AppCompatActivity() {
         0x0100 to "LB", 0x0200 to "RB", 0x0400 to "GUIDE",
         0x1000 to "A", 0x2000 to "B", 0x4000 to "X", 0x8000 to "Y"
     )
-    private val listener: (BridgeService.Snapshot) -> Unit = { render(it) }
+    private val listener = object : IBridgeListener.Stub() {
+        override fun onSnapshot(shizukuStatus: String, usbStatus: String, packets: Long, hz: Long,
+            buttons: Int, lt: Float, rt: Float, lx: Float, ly: Float, rx: Float, ry: Float) {
+            val snapshot = BridgeService.Snapshot(
+                GamepadState(buttons, lt, rt, lx, ly, rx, ry),
+                packets, hz, shizukuStatus, usbStatus
+            )
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) render(snapshot)
+            }
+        }
+    }
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-            bridge = (binder as BridgeService.LocalBinder).service
-            bridge?.addListener(listener)
+            val remote = IBridgeController.Stub.asInterface(binder)
+            bridge = remote
+            try {
+                remote.addListener(listener)
+                if (pendingUsbConnect) {
+                    pendingUsbConnect = false
+                    remote.connectUsb()
+                }
+            } catch (_: Exception) {
+            }
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
             bridge = null
-            tvUsbStatus.text = "The controller service stopped. Reopen the app."
+            tvUsbStatus.text = "Controller service reconnecting..."
         }
     }
 
@@ -65,7 +85,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
-        bridge?.removeListener(listener)
+        try {
+            bridge?.removeListener(listener)
+        } catch (_: Exception) {
+        }
         bridge = null
         if (bound) {
             unbindService(connection)
@@ -77,7 +100,15 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        bridge?.connectUsb()
+        val remote = bridge
+        if (remote == null) {
+            pendingUsbConnect = true
+        } else {
+            try {
+                remote.connectUsb()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun bindViews() {
@@ -97,9 +128,15 @@ class MainActivity : AppCompatActivity() {
         pbRy = findViewById(R.id.pbRy)
         pbLt = findViewById(R.id.pbLt)
         pbRt = findViewById(R.id.pbRt)
-        findViewById<Button>(R.id.btnRequestShizuku).setOnClickListener { bridge?.connectShizuku() }
-        findViewById<Button>(R.id.btnConnectUsb).setOnClickListener { bridge?.connectUsb() }
-        findViewById<Button>(R.id.btnStopUsb).setOnClickListener { bridge?.stopReadingByUser() }
+        findViewById<Button>(R.id.btnRequestShizuku).setOnClickListener {
+            try { bridge?.connectShizuku() } catch (_: Exception) {}
+        }
+        findViewById<Button>(R.id.btnConnectUsb).setOnClickListener {
+            try { bridge?.connectUsb() } catch (_: Exception) {}
+        }
+        findViewById<Button>(R.id.btnStopUsb).setOnClickListener {
+            try { bridge?.stopReadingByUser() } catch (_: Exception) {}
+        }
     }
 
     private fun render(snapshot: BridgeService.Snapshot) {

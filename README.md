@@ -1,12 +1,14 @@
 # StormBridge
 
-**Use an otherwise unsupported XInput USB receiver as an Android gamepad, with Shizuku.**
+**Use a Mojhon Storm USB receiver as an Android gamepad with Shizuku.**
+
+[Download v0.2.0 APK](https://github.com/huner-c/stormbridge/releases/download/v0.2.0/StormBridge-v0.2.0-debug.apk) · [Windows launcher ZIP](https://github.com/huner-c/stormbridge/releases/download/v0.2.0/StormBridge-Windows-v0.2.0.zip) · [Setup guide](#setup-on-lg-g7--android-10) · [Troubleshooting](docs/TROUBLESHOOTING.md)
 
 [![Android build](https://github.com/huner-c/stormbridge/actions/workflows/android.yml/badge.svg)](https://github.com/huner-c/stormbridge/actions/workflows/android.yml)
 
 StormBridge was built to solve a specific problem: an LG G7 running Android 10 could see a Mojhon Storm receiver over USB OTG, but games could not use its XInput controls correctly. Reading packets alone was not enough: some games also needed a registered Android gamepad with proper stick, trigger, and button capabilities.
 
-The working solution reads the receiver directly and uses a Shizuku user service to create a virtual HID gamepad. A foreground service keeps the bridge running while another app is on screen.
+In v0.2.0, one Shizuku service reads the USB receiver and sends input to the virtual gamepad. If Android closes the monitor to reclaim memory, the controller can keep working while that Shizuku service stays alive.
 
 **Experimental and hardware-specific. Only the configuration below has been tested. This is not a universal Android controller driver.**
 
@@ -25,7 +27,9 @@ The app currently filters for this exact receiver ID. Other receivers and phones
 
 ## Download
 
-Get the experimental APK from [Releases](https://github.com/huner-c/stormbridge/releases). The initial APK is a **debug-signed test build**. Source code and build instructions are included below.
+Get the **experimental, debug-signed APK** and SHA-256 checksums from [v0.2.0](https://github.com/huner-c/stormbridge/releases/tag/v0.2.0). The APK goes on your phone. The optional launcher ZIP goes on your Windows PC.
+
+**Upgrading from v0.1.0?** Stop the bridge before installing the new APK. Reopen StormBridge and check both connection indicators. If the new USB reader fails on your phone, [v0.1.0](https://github.com/huner-c/stormbridge/releases/tag/v0.1.0) is still available. Android may require uninstalling the newer build before a downgrade.
 
 Local and CI debug builds can use different signing keys. Android may require uninstalling a previous build before installing one signed with another key; grant Shizuku/USB permissions again afterward.
 
@@ -34,8 +38,8 @@ You also need the official [Shizuku app](https://shizuku.rikka.app/download/) an
 ## Why this works
 
 ```text
-Controller -> 2.4 GHz receiver -> USB OTG -> XInputReader
-           -> Shizuku user service -> Android virtual HID gamepad -> Game
+Controller -> 2.4 GHz receiver -> USB OTG
+           -> Shizuku user service [XInputReader -> virtual HID gamepad] -> Game
 ```
 
 The implementation:
@@ -45,7 +49,7 @@ The implementation:
 3. Decodes buttons, both sticks, and both triggers.
 4. Runs Android's `/system/bin/hid` under Shizuku's shell identity to register a virtual gamepad through `/dev/uhid`.
 5. Uses the built-in Xbox 360 Android key layout to expose normal gamepad buttons, stick axes, triggers, and a directional hat.
-6. Keeps USB reading and HID forwarding in a foreground service, independent of the monitor activity.
+6. Keeps USB reading and HID forwarding together in the Shizuku daemon, independent of both the monitor activity and its foreground service.
 
 The controller input stays on the phone. The PC and local network are used for startup, not for forwarding gameplay input.
 
@@ -61,7 +65,7 @@ The controller input stays on the phone. The PC and local network are used for s
 
 ### 2. Use the Windows launcher
 
-Download this repository and double-click **`Start-StormBridge.cmd`**. It finds ADB on `PATH` or in the standard Android SDK location.
+Extract the Windows launcher ZIP, keep the `scripts` folder next to **`Start-StormBridge.cmd`**, then double-click the CMD file. It finds ADB on `PATH` or in the standard Android SDK location. The ZIP does not include ADB.
 
 With one authorized USB phone connected, the launcher detects its Wi-Fi address, enables ADB TCP port 5555, then asks you to:
 
@@ -95,9 +99,9 @@ ADB TCP 5555 is reachable on the local network. Use a trusted network and keep A
 ### 3. Grant permissions and play
 
 1. In StormBridge, grant Shizuku permission and USB receiver permission when prompted.
-2. Confirm **"Shizuku connected; virtual gamepad ready."** and an active USB receiver.
+2. Confirm **"Shizuku connected; virtual gamepad ready."** and **"Active via Shizuku"** for the USB receiver.
 3. Move the sticks and press buttons. The monitor should show changing values and packet counts.
-4. Switch to your game. The **StormBridge controller bridge is running** notification should remain visible.
+4. Switch to your game. If the notification disappears, reopen StormBridge to check the session or stop forwarding.
 5. Use **Stop** in the app or **Stop bridge** in the notification to end the connection.
 
 ### Manual startup on other desktop systems
@@ -115,7 +119,7 @@ Run the exact startup command shown inside your Shizuku app, adding `-s YOUR_PHO
 
 ## Reported game results
 
-These are hands-on reports from the tested phone and installed Android game builds. Ports and versions can behave differently; no games or game files are distributed here.
+These observations come from earlier development builds on the LG G7. The v0.2.0 APK has not been retested in these games. Results may vary by game version and port.
 
 | Game | Observed result |
 | --- | --- |
@@ -128,6 +132,8 @@ These are hands-on reports from the tested phone and installed Android game buil
 
 - Only receiver `E2B7:122C` and the LG G7 / Android 10 setup are verified.
 - The phone must provide `/system/bin/hid` and permit Shizuku's shell process to access `/dev/uhid`. OEM restrictions can differ.
+- The v0.2.0 reader also needs USB access in the Shizuku process. After the app receives USB permission, the service requests access for its own UID to the selected receiver. This uses internal Android APIs that can vary by vendor and Android version.
+- StormBridge adds no inner dead zone to either stick. The controller firmware, Android and individual games can still filter small movements.
 - The virtual device provides input only. Rumble and controller audio are not implemented.
 - This is native gamepad input, not a touchscreen-mapping tool. Games may still require their own controller assignment or bindings.
 - **2000 Hz and end-to-end input latency have not been measured or guaranteed.** The rate display counts received XInput state packets; it is not a button-to-screen latency measurement.

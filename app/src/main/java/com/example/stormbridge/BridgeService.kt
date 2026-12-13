@@ -6,46 +6,92 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
-import android.os.Binder
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.RemoteCallbackList
+import android.os.RemoteException
 import android.os.SystemClock
+import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import rikka.shizuku.Shizuku
-import java.util.concurrent.atomic.AtomicBoolean
+import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
-/** Owns USB and HID sessions independently of the monitor activity's lifecycle. */
+/** Monitor/notification host; the Shizuku daemon owns both the USB and HID sessions. */
 class BridgeService : Service() {
     data class Snapshot(val state: GamepadState, val packets: Long, val hz: Long,
         val shizukuStatus: String, val usbStatus: String)
 
-    inner class LocalBinder : Binder() {
-        val service: BridgeService get() = this@BridgeService
-    }
-
     private lateinit var usbManager: UsbManager
     private val inputInjector = InputInjector()
     private val handler = Handler(Looper.getMainLooper())
-    private val listeners = linkedSetOf<(Snapshot) -> Unit>()
-    @Volatile private var hasListeners = false
+    private val listenerCount = AtomicInteger()
+    private val callbacks = object : RemoteCallbackList<IBridgeListener>() {
+        override fun onCallbackDied(callback: IBridgeListener?) {
+            listenerCount.updateAndGet { current -> maxOf(0, current - 1) }
+        }
+    }
+
+    private val controllerBinder = object : IBridgeController.Stub() {
+        override fun addListener(listener: IBridgeListener) {
+            handler.post {
+                if (closed) return@post
+                if (callbacks.register(listener)) {
+                    listenerCount.incrementAndGet()
+                    sendSnapshotTo(listener, snapshot())
+                }
+            }
+        }
+
+        override fun removeListener(listener: IBridgeListener) {
+            handler.post {
+                if (callbacks.unregister(listener)) {
+                    listenerCount.updateAndGet { current -> maxOf(0, current - 1) }
+                }
+            }
+        }
+
+        override fun connectShizuku() {
+            handler.post { if (!closed) this@BridgeService.connectShizuku() }
+        }
+
+        override fun connectUsb() {
+            handler.post {
+                if (!closed) {
+                    stoppedByUser = false
+                    this@BridgeService.connectUsb()
+                }
+            }
+        }
+
+        override fun stopReadingByUser() {
+            handler.post { if (!closed) this@BridgeService.stopReadingByUser() }
+        }
+    }
+
     @Volatile private var isShizukuReady = false
     @Volatile private var latestState = GamepadState(0, 0f, 0f, 0f, 0f, 0f, 0f)
-    @Volatile private var readerGeneration = 0
+    private var stoppedByUser = false
     private var closed = false
-    private var reader: XInputReader? = null
-    private var activeDevice: UsbDevice? = null
     private val packetCount = AtomicLong()
-    private val uiPending = AtomicBoolean()
+    private var remoteRatePrimed = false
+    private val monitorUpdates = object : Runnable {
+        override fun run() {
+            publish()
+            if (!closed) handler.postDelayed(this, 100L)
+        }
+    }
     private var lastRateTime = SystemClock.elapsedRealtime()
     private var lastRateCount = 0L
     private var hz = 0L
@@ -89,8 +135,12 @@ class BridgeService : Service() {
                         publish()
                     }
                 }
-                UsbManager.ACTION_USB_DEVICE_ATTACHED -> if (device?.isTarget() == true) connectUsb()
+                UsbManager.ACTION_USB_DEVICE_ATTACHED -> if (device?.isTarget() == true) {
+                    stoppedByUser = false
+                    connectUsb()
+                }
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> if (device?.isTarget() == true) {
+                    try { inputInjector.stopUsb() } catch (_: Exception) {}
                     stopReader()
                     usbStatus = "USB receiver removed (waiting for 0xE2B7:0x122C)."
                     publish()
@@ -112,9 +162,10 @@ class BridgeService : Service() {
         }, ContextCompat.RECEIVER_NOT_EXPORTED)
         connectShizuku()
         connectUsb()
+        handler.post(monitorUpdates)
     }
 
-    override fun onBind(intent: Intent): IBinder = LocalBinder()
+    override fun onBind(intent: Intent): IBinder = controllerBinder
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
@@ -140,18 +191,11 @@ class BridgeService : Service() {
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null, "Stop bridge", stop).build())
             .build())
+        if (intent?.action == ACTION_RESUSCITATE) {
+            if (!isShizukuReady) connectShizuku()
+            if (isShizukuReady) connectUsb()
+        }
         return START_STICKY
-    }
-
-    fun addListener(listener: (Snapshot) -> Unit) {
-        listeners.add(listener)
-        hasListeners = true
-        listener(snapshot())
-    }
-
-    fun removeListener(listener: (Snapshot) -> Unit) {
-        listeners.remove(listener)
-        hasListeners = listeners.isNotEmpty()
     }
 
     fun connectShizuku() {
@@ -170,13 +214,16 @@ class BridgeService : Service() {
                     shizukuStatus = "Requesting Shizuku permission..."
                     Shizuku.requestPermission(SHIZUKU_PERMISSION_REQUEST_CODE)
                 }
-                else -> inputInjector.initShizuku { ready, message ->
-                    handler.post {
-                        if (!closed) {
-                            isShizukuReady = ready
-                            shizukuStatus = message
-                            if (ready) inputInjector.dispatch(latestState)
-                            publish()
+                else -> {
+                    val componentName = ComponentName(this, BridgeService::class.java).flattenToString()
+                    inputInjector.initShizuku(componentName) { ready, message ->
+                        handler.post {
+                            if (!closed) {
+                                isShizukuReady = ready
+                                shizukuStatus = message
+                                if (ready) connectUsb()
+                                publish()
+                            }
                         }
                     }
                 }
@@ -189,6 +236,7 @@ class BridgeService : Service() {
     }
 
     fun connectUsb() {
+        if (stoppedByUser) return
         val device = usbManager.deviceList.values.firstOrNull { it.isTarget() }
         if (device == null) {
             usbStatus = "Receiver 0xE2B7:0x122C not connected. Check the USB OTG connection."
@@ -198,23 +246,28 @@ class BridgeService : Service() {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
             usbManager.requestPermission(device, PendingIntent.getBroadcast(this, 0,
                 Intent(ACTION_USB_PERMISSION).setPackage(packageName), flags))
-        } else if (reader?.isRunning != true || activeDevice?.deviceId != device.deviceId) {
-            stopReader()
-            val generation = readerGeneration
-            val candidate = XInputReader(usbManager, device) { state -> onState(generation, state) }
-            if (candidate.start()) {
-                reader = candidate
-                activeDevice = device
-                usbStatus = "Active (0xE2B7:0x122C): ${device.productName ?: device.deviceName}"
-                ContextCompat.startForegroundService(this, Intent(this, BridgeService::class.java))
-            } else {
-                usbStatus = "Could not open the XInput interface (0xFF/0x5D)."
+        } else if (!isShizukuReady) {
+            usbStatus = "Waiting for the Shizuku USB reader..."
+        } else {
+            try {
+                val error = inputInjector.startUsb()
+                usbStatus = if (error.isEmpty()) {
+                    "Active via Shizuku (0xE2B7:0x122C): ${device.productName ?: device.deviceName}"
+                } else error
+                if (error.isEmpty()) {
+                    ContextCompat.startForegroundService(this, Intent(this, BridgeService::class.java))
+                }
+            } catch (e: Exception) {
+                usbStatus = "Shizuku USB connection failed: ${e.message}"
+                Log.e("StormBridge", usbStatus, e)
             }
         }
         publish()
     }
 
     fun stopReadingByUser() {
+        stoppedByUser = true
+        try { inputInjector.stopUsb() } catch (_: Exception) {}
         stopReader()
         usbStatus = "USB reading stopped by user."
         publish()
@@ -224,32 +277,37 @@ class BridgeService : Service() {
 
     @Synchronized
     private fun stopReader() {
-        readerGeneration++
-        reader?.stop()
-        reader = null
-        activeDevice = null
+        remoteRatePrimed = false
+        hz = 0L
         latestState = GamepadState(0, 0f, 0f, 0f, 0f, 0f, 0f)
-        inputInjector.releaseAll()
-    }
-
-    @Synchronized
-    private fun onState(generation: Int, state: GamepadState) {
-        if (generation != readerGeneration || closed) return
-        if (isShizukuReady) inputInjector.dispatch(state)
-        latestState = state
-        packetCount.incrementAndGet()
-        // No activity means no UI work; USB/HID forwarding continues in this service.
-        if (hasListeners && uiPending.compareAndSet(false, true)) {
-            handler.postDelayed({
-                uiPending.set(false)
-                if (!closed && hasListeners) publish()
-            }, 16L)
-        }
     }
 
     private fun snapshot(): Snapshot {
+        if (isShizukuReady) {
+            try {
+                inputInjector.usbSnapshot()?.let { encoded ->
+                    val data = JSONObject(encoded)
+                    if (data.getBoolean("running") || usbStatus.startsWith("Active")) {
+                        usbStatus = data.getString("status")
+                    }
+                    packetCount.set(data.getLong("packets"))
+                    latestState = GamepadState(data.getInt("buttons"),
+                        data.getDouble("lt").toFloat(), data.getDouble("rt").toFloat(),
+                        data.getDouble("lx").toFloat(), data.getDouble("ly").toFloat(),
+                        data.getDouble("rx").toFloat(), data.getDouble("ry").toFloat())
+                }
+            } catch (_: Exception) {
+                usbStatus = "Shizuku USB reader disconnected. Use Connect Shizuku to retry."
+            }
+        }
         val now = SystemClock.elapsedRealtime()
         val total = packetCount.get()
+        if (!remoteRatePrimed || total < lastRateCount) {
+            hz = 0L
+            lastRateCount = total
+            lastRateTime = now
+            remoteRatePrimed = true
+        }
         val elapsed = now - lastRateTime
         if (elapsed >= 500L) {
             hz = (total - lastRateCount) * 1000L / elapsed
@@ -260,9 +318,25 @@ class BridgeService : Service() {
     }
 
     private fun publish() {
-        if (closed || !hasListeners) return
+        if (closed || listenerCount.get() <= 0) return
         val value = snapshot()
-        listeners.toList().forEach { it(value) }
+        val count = callbacks.beginBroadcast()
+        try {
+            for (i in 0 until count) {
+                sendSnapshotTo(callbacks.getBroadcastItem(i), value)
+            }
+        } finally {
+            callbacks.finishBroadcast()
+        }
+    }
+
+    private fun sendSnapshotTo(listener: IBridgeListener, value: Snapshot) {
+        try {
+            val state = value.state
+            listener.onSnapshot(value.shizukuStatus, value.usbStatus, value.packets, value.hz,
+                state.buttons, state.lt, state.rt, state.lx, state.ly, state.rx, state.ry)
+        } catch (_: RemoteException) {
+        }
     }
 
     override fun onDestroy() {
@@ -274,8 +348,8 @@ class BridgeService : Service() {
         Shizuku.removeRequestPermissionResultListener(permissionResult)
         unregisterReceiver(usbReceiver)
         handler.removeCallbacksAndMessages(null)
-        listeners.clear()
-        hasListeners = false
+        callbacks.kill()
+        listenerCount.set(0)
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
@@ -283,6 +357,7 @@ class BridgeService : Service() {
     private fun UsbDevice.isTarget() = vendorId == 0xE2B7 && productId == 0x122C
 
     companion object {
+        internal const val ACTION_RESUSCITATE = "com.example.stormbridge.RESUSCITATE"
         private const val ACTION_USB_PERMISSION = "com.example.stormbridge.USB_PERMISSION"
         private const val ACTION_STOP = "com.example.stormbridge.STOP"
         private const val SHIZUKU_PERMISSION_REQUEST_CODE = 1001

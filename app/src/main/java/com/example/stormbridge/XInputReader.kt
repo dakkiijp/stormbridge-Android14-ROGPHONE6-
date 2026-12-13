@@ -198,6 +198,7 @@ class XInputReader(
                 active.close()
                 inputRequest.close()
                 outputRequest?.close()
+                onStateUpdate(GamepadState(0, 0f, 0f, 0f, 0f, 0f, 0f))
             }
         }
         return true
