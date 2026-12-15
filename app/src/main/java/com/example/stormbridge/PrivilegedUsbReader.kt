@@ -35,9 +35,8 @@ class PrivilegedUsbReader(context: Context, private val output: (GamepadState) -
 
     @Synchronized
     fun start(): String {
-        val device = manager.deviceList.values.firstOrNull {
-            it.vendorId == 0xE2B7 && it.productId == 0x122C
-        } ?: return "Receiver 0xE2B7:0x122C is not connected."
+        val device = XInputDeviceFilter.findTargetDevice(manager.deviceList.values)
+            ?: return "No XInput USB controller/receiver is connected."
         if (isRunning && deviceId == device.deviceId) return ""
         stop()
         return try {
@@ -61,7 +60,8 @@ class PrivilegedUsbReader(context: Context, private val output: (GamepadState) -
             check(candidate.start()) { "Could not open the receiver's XInput interface." }
             reader = candidate
             deviceId = device.deviceId
-            status = "Active via Shizuku (0xE2B7:0x122C): ${device.productName ?: device.deviceName}"
+            val usbId = XInputDeviceFilter.formatUsbId(device.vendorId, device.productId)
+            status = "Active via Shizuku ($usbId): ${device.productName ?: device.deviceName}"
             ""
         } catch (e: Exception) {
             status = "USB reader failed: ${e.cause?.message ?: e.message}"

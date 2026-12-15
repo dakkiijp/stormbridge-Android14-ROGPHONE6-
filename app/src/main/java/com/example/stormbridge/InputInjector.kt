@@ -14,7 +14,7 @@ class InputInjector {
     private val args = Shizuku.UserServiceArgs(
         ComponentName("com.example.stormbridge", GamepadUserService::class.java.name)
     ).tag("stormbridge_virtual_gamepad").processNameSuffix("virtual_gamepad")
-        .daemon(true).version(3)
+        .daemon(true).version(4)
 
     private val bridgeToken = Binder()
     @Volatile private var bridgeComponentName: String? = null

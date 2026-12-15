@@ -6,13 +6,13 @@ Use a data-capable USB cable, enable USB debugging, unlock the phone, and approv
 
 ## Shizuku stops when unplugging the PC
 
-This happened on the tested LG G7. Prepare ADB TCP mode while USB is connected, unplug the PC cable, attach the controller receiver, and then start Shizuku through the local network. `Start-StormBridge.cmd` guides that sequence.
+This applies to **Android 10 and earlier** (PC ADB workflow) and happened on the tested LG G7. Prepare ADB TCP mode while USB is connected, unplug the PC cable, attach the controller receiver, and then start Shizuku through the local network. `Start-StormBridge.cmd` guides that sequence. On **Android 11 and later**, skip the PC cable entirely and start Shizuku directly via on-device Wireless debugging.
 
 Use the startup command displayed by the installed Shizuku app. Its package path is device-specific and can change after updates. Do not use a `start.sh` command copied from an older guide if your app shows `libshizuku.so` instead.
 
 ## The receiver is found but no packets arrive
 
-Confirm receiver VID `E2B7`, PID `122C`, controller pairing, and XInput mode. On the tested Storm model, the manual specifies **B + HOME for 2 seconds**, with a green indicator, for XInput mode. Check your model's own instructions.
+Confirm your controller or receiver exposes a standard XInput USB interface (`class 0xFF`, `subclass 0x5D`), is paired, and is switched to XInput mode. On the tested Mojhon Storm (`0xE2B7:0x122C`), the manual specifies **B + HOME for 2 seconds**, with a green indicator, for XInput mode. Check your controller's own instructions.
 
 The implementation sends a capability query before reading. This produced a 20-byte response and enabled standard state reports on the tested receiver. It is a receiver-specific quirk, not a reason to send the same vendor command to arbitrary USB hardware.
 
@@ -36,7 +36,7 @@ If the device is present and the bridge is running, check the game's controller 
 
 ## It works in StormBridge but stops after opening a game
 
-In v0.2.0, the Shizuku user service handles both USB and gamepad output. The foreground service displays status and controls. A missing notification alone does not tell you whether input stopped.
+Since `v0.2.0`, the Shizuku user service handles both USB and gamepad output. The foreground service displays status and controls. A missing notification alone does not tell you whether input stopped.
 
 1. Reopen StormBridge and move a stick. If the packet count and axis values change, check the game's controller selection and bindings.
 2. If Shizuku disconnected, restart it and reconnect the receiver. If the monitor reports a USB permission error, confirm that you allowed the receiver in StormBridge. Some Android builds restrict USB access for the Shizuku process even after the app has permission.
@@ -54,7 +54,7 @@ adb -s YOUR_PHONE_IP:5555 shell dumpsys activity services com.example.stormbridg
 
 The controller data path is local to the phone. The desktop and local network are needed for this setup method, not for gameplay forwarding. A local network can work without internet access.
 
-After rebooting Android 10, prepare ADB and start Shizuku again. A previously enabled TCP session is not a permanent boot-time grant. This app does not independently restart a stopped Shizuku server. Test Wi-Fi changes and your intended offline setup before relying on them; multi-day persistence has not been verified.
+After rebooting, Shizuku must be started again: on **Android 11 and later**, restart it directly on the phone via Wireless debugging; on **Android 10 and earlier**, prepare ADB and start Shizuku from a PC again (a previously enabled TCP session is not a permanent boot-time grant). This app does not independently restart a stopped Shizuku server. Test Wi-Fi changes and your intended offline setup before relying on them; multi-day persistence has not been verified.
 
 ## What does the Hz counter prove?
 

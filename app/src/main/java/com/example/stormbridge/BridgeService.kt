@@ -142,7 +142,7 @@ class BridgeService : Service() {
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> if (device?.isTarget() == true) {
                     try { inputInjector.stopUsb() } catch (_: Exception) {}
                     stopReader()
-                    usbStatus = "USB receiver removed (waiting for 0xE2B7:0x122C)."
+                    usbStatus = "USB controller removed (waiting for an XInput device)."
                     publish()
                 }
             }
@@ -237,11 +237,12 @@ class BridgeService : Service() {
 
     fun connectUsb() {
         if (stoppedByUser) return
-        val device = usbManager.deviceList.values.firstOrNull { it.isTarget() }
+        val device = XInputDeviceFilter.findTargetDevice(usbManager.deviceList.values)
         if (device == null) {
-            usbStatus = "Receiver 0xE2B7:0x122C not connected. Check the USB OTG connection."
+            usbStatus = "No XInput USB controller/receiver connected. Check the USB OTG connection."
         } else if (!usbManager.hasPermission(device)) {
-            usbStatus = "Requesting USB permission for 0xE2B7:0x122C..."
+            val usbId = XInputDeviceFilter.formatUsbId(device.vendorId, device.productId)
+            usbStatus = "Requesting USB permission for $usbId..."
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
             usbManager.requestPermission(device, PendingIntent.getBroadcast(this, 0,
@@ -250,9 +251,10 @@ class BridgeService : Service() {
             usbStatus = "Waiting for the Shizuku USB reader..."
         } else {
             try {
+                val usbId = XInputDeviceFilter.formatUsbId(device.vendorId, device.productId)
                 val error = inputInjector.startUsb()
                 usbStatus = if (error.isEmpty()) {
-                    "Active via Shizuku (0xE2B7:0x122C): ${device.productName ?: device.deviceName}"
+                    "Active via Shizuku ($usbId): ${device.productName ?: device.deviceName}"
                 } else error
                 if (error.isEmpty()) {
                     ContextCompat.startForegroundService(this, Intent(this, BridgeService::class.java))
@@ -354,7 +356,7 @@ class BridgeService : Service() {
         super.onDestroy()
     }
 
-    private fun UsbDevice.isTarget() = vendorId == 0xE2B7 && productId == 0x122C
+    private fun UsbDevice.isTarget() = XInputDeviceFilter.isXInputDevice(this)
 
     companion object {
         internal const val ACTION_RESUSCITATE = "com.example.stormbridge.RESUSCITATE"

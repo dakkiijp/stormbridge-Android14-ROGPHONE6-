@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- VID: 0xe2b7 (58039), PID: 0x122c (4652) -->
+    <!-- Verified Mojhon Storm receiver: VID 0xe2b7 (58039), PID 0x122c (4652) -->
     <usb-device vendor-id="58039" product-id="4652" />
+    <!-- Standard USB XInput device descriptor: class 0xff (255), subclass 0x5d (93) -->
+    <usb-device class="255" subclass="93" />
 </resources>

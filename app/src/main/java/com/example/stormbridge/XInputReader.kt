@@ -60,10 +60,7 @@ class XInputReader(
 
     fun start(): Boolean {
         // XInput interface: class 0xff (255), subclass 0x5d (93).
-        val intf = (0 until device.interfaceCount)
-            .map { device.getInterface(it) }
-            .firstOrNull { it.interfaceClass == 0xFF && it.interfaceSubclass == 0x5D }
-            ?: return false
+        val intf = XInputDeviceFilter.findXInputInterface(device) ?: return false
 
         var epIn: UsbEndpoint? = null
         var epOut: UsbEndpoint? = null
@@ -130,7 +127,7 @@ class XInputReader(
             try {
                 // Some third-party XInput receivers wait for the host's capability query.
                 // Apply this startup quirk only to the tested Storm receiver.
-                if (device.vendorId == 0xE2B7 && device.productId == 0x122C) {
+                if (XInputDeviceFilter.isStormReceiver(device.vendorId, device.productId)) {
                     val capabilities = ByteArray(20)
                     val result = conn.controlTransfer(
                         0xC1, 0x01, 0x0100, intf.id,
