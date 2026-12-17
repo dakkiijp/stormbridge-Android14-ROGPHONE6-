@@ -81,6 +81,7 @@ class GamepadUserService @Keep constructor(context: Context) : IGamepadService.S
                 put("name", VirtualGamepadReport.DEVICE_NAME)
                 put("vid", VirtualGamepadReport.VENDOR_ID)
                 put("pid", VirtualGamepadReport.PRODUCT_ID)
+                put("bus", "usb")
                 put("descriptor", JSONArray(VirtualGamepadReport.descriptor))
             })
 
